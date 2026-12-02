@@ -35,7 +35,7 @@ class LabJack_DIO_Reader : public rclcpp::Node
 public:
   LabJack_DIO_Reader() : Node("LabJack_DIO_Reader_Node")
   {
-    this->declare_parameter<std::string>("IPAddress", "10.10.0.5");
+    this->declare_parameter<std::string>("IPAddress", "10.10.59.99");
     std::string IPAddress = this->get_parameter("IPAddress").as_string();
     this->declare_parameter<int>("sampleRateMS", 1000);
     int sampleRateMS = this->get_parameter("sampleRateMS").as_int();

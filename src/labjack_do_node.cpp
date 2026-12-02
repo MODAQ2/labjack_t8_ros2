@@ -39,7 +39,7 @@ public:
   {
     this->declare_parameter<std::string>("IPAddress", "0.0.0.0");
     std::string IPAddress = this->get_parameter("IPAddress").as_string();
-    this->declare_parameter<std::string>("doTopic", "/do");
+    this->declare_parameter<std::string>("doTopic", "/LJ_Ctl_Pub");
     std::string subTopic = this->get_parameter("doTopic").as_string();
 
     hmi_sub_ = this->create_subscription<modaq_messages::msg::T8dio>(subTopic, 10, std::bind(&LabJack_DO_Writer::action_callback, this, _1));
