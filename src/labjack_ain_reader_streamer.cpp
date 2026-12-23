@@ -20,7 +20,7 @@
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp/qos.hpp"
 #include <pthread.h>
-#include <chrono>
+#include <thread>
 
 #include "modaq_messages/msg/t8ainstream.hpp"
 #include "modaq_messages/msg/systemmsg.hpp"
@@ -83,19 +83,43 @@ public:
     initmsg.log_enable = true;
     publisher_sysmsg->publish(initmsg);
 
-    set_thread_priority();
+    // Start stream_reader in a separate real-time thread
+    stream_thread_ = std::thread(&LabJackAINStream::stream_reader_rt, this);
   }
 
   ~LabJackAINStream()
   {
+    // Wait for stream thread to finish
+    if (stream_thread_.joinable())
+    {
+      stream_thread_.join();
+    }
 
     // Free allocated memory
     delete[] aData;
     free(aScanList);
     std::cout << "Deconstructed!!" << std::endl;
   }
+  void stream_reader_rt()
+  {
+    set_thread_priority();
+    stream_reader();
+  }
+
   void stream_reader()
   {
+    // Size vectors once for each read
+    data_vector_ain0.resize(SCANS_PER_READ);
+    data_vector_ain1.resize(SCANS_PER_READ);
+    data_vector_ain2.resize(SCANS_PER_READ);
+    data_vector_ain3.resize(SCANS_PER_READ);
+    data_vector_ain4.resize(SCANS_PER_READ);
+    data_vector_ain5.resize(SCANS_PER_READ);
+    data_vector_ain6.resize(SCANS_PER_READ);
+    data_vector_ain7.resize(SCANS_PER_READ);
+    data_vector_core_timer.resize(SCANS_PER_READ);
+    data_vector_system_time.resize(SCANS_PER_READ);
+    data_vector_recv_time_calc.resize(SCANS_PER_READ);
     while (rclcpp::ok())
     {
       // Read data from LabJack
@@ -111,23 +135,23 @@ public:
       msg.header.set__stamp(ros_time);
       ErrorCheck(err, "LJM_eStreamRead");
 
-      int ii = 0;
+      ii = 0;
 
       // Process data from each channel and store in vectors
       for (uint channel = 0; channel <= aDataSize - NUM_CHANNELS; channel += NUM_CHANNELS)
       {
         // Scales and offsets applied
-        data_vector_ain0.push_back(aData[channel] * channelScales[0] + channelOffsets[0]);
-        data_vector_ain1.push_back(aData[channel + 1] * channelScales[1] + channelOffsets[1]);
-        data_vector_ain2.push_back(aData[channel + 2] * channelScales[2] + channelOffsets[2]);
-        data_vector_ain3.push_back(aData[channel + 3] * channelScales[3] + channelOffsets[3]);
-        data_vector_ain4.push_back(aData[channel + 4] * channelScales[4] + channelOffsets[4]);
-        data_vector_ain5.push_back(aData[channel + 5] * channelScales[5] + channelOffsets[5]);
-        data_vector_ain6.push_back(aData[channel + 6] * channelScales[6] + channelOffsets[6]);
-        data_vector_ain7.push_back(aData[channel + 7] * channelScales[7] + channelOffsets[7]);
+        data_vector_ain0[ii] = aData[channel] * channelScales[0] + channelOffsets[0];
+        data_vector_ain1[ii] = aData[channel + 1] * channelScales[1] + channelOffsets[1];
+        data_vector_ain2[ii] = aData[channel + 2] * channelScales[2] + channelOffsets[2];
+        data_vector_ain3[ii] = aData[channel + 3] * channelScales[3] + channelOffsets[3];
+        data_vector_ain4[ii] = aData[channel + 4] * channelScales[4] + channelOffsets[4];
+        data_vector_ain5[ii] = aData[channel + 5] * channelScales[5] + channelOffsets[5];
+        data_vector_ain6[ii] = aData[channel + 6] * channelScales[6] + channelOffsets[6];
+        data_vector_ain7[ii] = aData[channel + 7] * channelScales[7] + channelOffsets[7];
 
         core_timer_read = aData[channel + 8] + 65536 * aData[channel + 9];
-        data_vector_core_timer.push_back(core_timer_read);
+        data_vector_core_timer[ii] = core_timer_read;
 
         if (last_core_timer != 0)
         {
@@ -140,9 +164,9 @@ public:
           extended_core_timer = core_timer_read + core_timer_rollover;
         }
         last_core_timer = core_timer_read;
-        data_vector_system_time.push_back((extended_core_timer * 10) + core_timer_2_utc_offset);
+        data_vector_system_time[ii] = (extended_core_timer * 10) + core_timer_2_utc_offset;
 
-        data_vector_recv_time_calc.push_back(streamt0 + (ii / INIT_SCAN_RATE) * 1e9);
+        data_vector_recv_time_calc[ii] = streamt0 + (ii / INIT_SCAN_RATE) * 1e9;
         ii++;
         // std::cout << "core_timer_read: " << core_timer_read << " core_timer_2_utc_offset: " << core_timer_2_utc_offset << " extended_core_timer: " << extended_core_timer << " system_time: " << (extended_core_timer * 10) + core_timer_2_utc_offset << std::endl;
       }
@@ -161,19 +185,6 @@ public:
       msg.set__recv_time_calc(data_vector_recv_time_calc);
       msg.set__ns_recv_time(streamtN);
       
-
-      // Clear vectors for next read
-      data_vector_ain0.clear();
-      data_vector_ain1.clear();
-      data_vector_ain2.clear();
-      data_vector_ain3.clear();
-      data_vector_ain4.clear();
-      data_vector_ain5.clear();
-      data_vector_ain6.clear();
-      data_vector_ain7.clear();
-      data_vector_core_timer.clear();
-      data_vector_system_time.clear();
-      data_vector_recv_time_calc.clear();
 
       // Count and report skipped scans
       numSkippedScans = CountAndOutputNumSkippedScans(NUM_CHANNELS, SCANS_PER_READ, aData);
@@ -197,6 +208,7 @@ public:
     err = LJM_eStreamStop(handle);
     ErrorCheck(err, "Stopping stream");
     CloseOrDie(handle);
+    rclcpp::shutdown();
   }
 
 private:
@@ -297,6 +309,7 @@ private:
     RCLCPP_INFO(this->get_logger(), "setting thread priority to: %d", param.sched_priority);
   }
 
+  std::thread stream_thread_;
   rclcpp::Publisher<modaq_messages::msg::T8ainstream>::SharedPtr publisher_;
   rclcpp::Publisher<modaq_messages::msg::Systemmsg>::SharedPtr publisher_sysmsg;
   rclcpp::TimerBase::SharedPtr timer_;
@@ -310,7 +323,7 @@ private:
   {
     NUM_CHANNELS = 10
   };
-  int err, channel;
+  int err, channel, ii;
   int last_time = 0;
   int numSkippedScans = 0;
   int totalSkippedScans = 0;
@@ -348,7 +361,7 @@ int main(int argc, char *argv[])
 {
   rclcpp::init(argc, argv);
   auto node = std::make_shared<LabJackAINStream>();
-  node->stream_reader();
+  rclcpp::spin(node);
   rclcpp::shutdown();
   return 0;
 }
