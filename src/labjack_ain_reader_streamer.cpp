@@ -98,8 +98,6 @@ public:
   {
     while (rclcpp::ok())
     {
-      rclcpp::spin_some(this->get_node_base_interface());
-
       // Read data from LabJack
       err = LJM_eStreamRead(handle, aData, &deviceScanBacklog, &LJMScanBacklog);
       auto now = std::chrono::system_clock::now();
